@@ -1,0 +1,32 @@
+# Local environment and TLS files
+/.env
+/.env.*
+!/.env.example
+!/.env.*.example
+/deploy/nginx/certs/*
+!/deploy/nginx/certs/.gitkeep
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Runtime data and original case materials
+/data/
+/images/
+/content/cases-2026-11/
+
+# Build and test output
+/deploy/bin/
+.cache/
+/dist/
+*.exe
+*.test
+*.prof
+*.log
+/coverage.out
+
+# Editor and OS files
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!deploy/
+deploy/*
+!deploy/bin/
+deploy/bin/*
+!deploy/bin/server

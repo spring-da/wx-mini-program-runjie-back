@@ -1,0 +1,133 @@
+name: runjie-sofa
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.2-pg17}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: runjie
+      POSTGRES_USER: runjie
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+      TZ: Asia/Shanghai
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    mem_limit: 3g
+    logging:
+      driver: local
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U runjie -d runjie"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # The database is only reachable inside the Compose network.
+  db-init:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.2-pg17}
+    pull_policy: never
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: runjie
+      PGUSER: runjie
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env.production}
+    entrypoint: ["psql", "-X", "--no-password", "-v", "ON_ERROR_STOP=1", "--single-transaction"]
+    command: ["-f", "/migrations/schema.sql", "-f", "/migrations/runtime-role.sql"]
+    volumes:
+      - ./internal/store/schema.sql:/migrations/schema.sql:ro
+      - ./deploy/runtime-role.sql:/migrations/runtime-role.sql:ro
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    build: .
+    restart: unless-stopped
+    mem_limit: 2g
+    logging:
+      driver: local
+    environment:
+      APP_ENV: production
+      LISTEN_ADDR: 0.0.0.0:8080
+      DATABASE_URL: ""
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: runjie
+      PGUSER: runjie_api
+      PGPASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env.production}
+      PGSSLMODE: disable
+      ALLOW_DEV_LOGIN: "false"
+      DEV_ADMIN_OPENIDS: ""
+      DEV_LOGIN_KEY: ""
+      STORAGE_DRIVER: oss
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set PUBLIC_BASE_URL in .env.production}
+      WECHAT_APP_ID: ${WECHAT_APP_ID:?Set WECHAT_APP_ID in .env.production}
+      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:?Set WECHAT_APP_SECRET in .env.production}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env.production}
+      MEDIA_SIGNING_KEY: ${MEDIA_SIGNING_KEY:?Set MEDIA_SIGNING_KEY in .env.production}
+      OSS_REGION: ${OSS_REGION:?Set OSS_REGION in .env.production}
+      OSS_BUCKET: ${OSS_BUCKET:?Set OSS_BUCKET in .env.production}
+      OSS_ENDPOINT: ${OSS_ENDPOINT:-}
+      OSS_ACCESS_KEY_ID: ${OSS_ACCESS_KEY_ID:?Set OSS_ACCESS_KEY_ID in .env.production}
+      OSS_ACCESS_KEY_SECRET: ${OSS_ACCESS_KEY_SECRET:?Set OSS_ACCESS_KEY_SECRET in .env.production}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-${NGINX_PROXY_IP:-172.30.81.2}/32}
+      GOMEMLIMIT: 1536MiB
+      TZ: Asia/Shanghai
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${API_PORT:-18081}:8080"
+    volumes:
+      - type: bind
+        source: /etc/ssl/certs/ca-certificates.crt
+        target: /etc/ssl/certs/ca-certificates.crt
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
+    networks:
+      default: {}
+      nginx_api:
+        # Keep startup order from handing the proxy's address to the API.
+        ipv4_address: ${API_NGINX_IP:-172.30.81.3}
+    healthcheck:
+      test: ["CMD", "/app/server", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  nginx:
+    image: nginx:1.31.9
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 256m
+    logging:
+      driver: local
+    ports:
+      - "${NGINX_HTTPS_PORT:-18443}:443"
+    volumes:
+      - type: bind
+        source: ./deploy/nginx/default.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/nginx/certs
+        target: /etc/nginx/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      nginx_api:
+        ipv4_address: ${NGINX_PROXY_IP:-172.30.81.2}
+    depends_on:
+      api:
+        condition: service_healthy
+networks:
+  nginx_api:
+    ipam:
+      config:
+        - subnet: ${NGINX_NETWORK_SUBNET:-172.30.81.0/29}
+volumes:
+  postgres_data:
