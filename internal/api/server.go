@@ -28,6 +28,8 @@ type Server struct {
 	Storage           storage.Storage
 	Config            config.Config
 	Client            *http.Client
+	NotifyClient      *http.Client
+	notifySlots       chan struct{}
 	signingKey        []byte
 	limits            requestLimits
 	wechatTokenMu     sync.Mutex
@@ -50,7 +52,16 @@ func New(c config.Config, r store.Repository, b storage.Storage) *Server {
 		k = make([]byte, 32)
 		_, _ = rand.Read(k)
 	}
-	return &Server{Repo: r, Storage: b, Config: c, Client: &http.Client{Timeout: 7 * time.Second}, signingKey: k, limits: newRequestLimits()}
+	return &Server{
+		Repo:         r,
+		Storage:      b,
+		Config:       c,
+		Client:       &http.Client{Timeout: 7 * time.Second},
+		NotifyClient: &http.Client{Timeout: 5 * time.Second},
+		notifySlots:  make(chan struct{}, 8),
+		signingKey:   k,
+		limits:       newRequestLimits(),
+	}
 }
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
@@ -66,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 		"GET /api/admin/content": s.adminContents, "PUT /api/admin/content/{id}": s.saveContent,
 		"GET /api/admin/orders": s.adminOrders, "GET /api/admin/orders/{id}": s.adminOrder, "POST /api/admin/orders/{id}/action": s.adminOrderAction,
 		"PUT /api/admin/settings":                         s.saveSettings,
+		"POST /api/admin/notify/test":                     s.testNotify,
 		"GET /api/admin/session":                          s.adminSession,
 		"POST /api/admin/session":                         s.unlockAdmin,
 		"POST /api/admin/session/lock":                    s.lockAdmin,
@@ -78,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 		"PUT /api/cases/{id}/reaction":                    s.setReaction,
 		"POST /api/cases/{id}/comments":                   s.createComment,
 		"DELETE /api/cases/{id}/comments/{comment}":       s.deleteComment,
+		"GET /api/admin/comments":                         s.adminComments,
+		"POST /api/admin/cases/{id}/comments":             s.adminReplyComment,
 		"DELETE /api/admin/cases/{id}/comments/{comment}": s.moderateComment,
 		"GET /api/favorites":                              s.favorites,
 	}
@@ -326,6 +340,21 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 
 const fixtureShopPhone = "19999999999"
 
+func (s *Server) hydrateSettings(ctx context.Context, v domain.Settings) (domain.Settings, error) {
+	v.WechatQr = nil
+	if v.WechatQrMediaID != "" {
+		images, err := s.hydrateMedia(ctx, []string{v.WechatQrMediaID})
+		if err != nil {
+			return v, err
+		}
+		if len(images) > 0 {
+			qr := images[0]
+			v.WechatQr = &qr
+		}
+	}
+	return v, nil
+}
+
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 	v, e := s.Repo.Settings(r.Context())
 	if e != nil {
@@ -333,6 +362,10 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 	}
 	if s.Config.Env == "production" && strings.TrimSpace(v.Phone) == fixtureShopPhone {
 		v.Phone = ""
+	}
+	v, e = s.hydrateSettings(r.Context(), v)
+	if e != nil {
+		return e
 	}
 	write(w, 200, v)
 	return nil
@@ -351,11 +384,17 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) error {
 	v.ContactHours = strings.TrimSpace(v.ContactHours)
 	v.MeasurementService = strings.TrimSpace(v.MeasurementService)
 	v.ReplyWindow = strings.TrimSpace(v.ReplyWindow)
+	v.WechatID = strings.TrimSpace(v.WechatID)
+	v.WechatQrMediaID = strings.TrimSpace(v.WechatQrMediaID)
 	if len([]rune(v.Name)) < 2 || len([]rune(v.Name)) > 30 || len([]rune(v.Tagline)) > 80 ||
 		len([]rune(v.HomeSubtitle)) > 80 || len([]rune(v.Introduction)) > 900 || len([]rune(v.BookingNotice)) > 300 ||
 		len([]rune(v.ServiceArea)) > 300 || len([]rune(v.ContactHours)) > 100 ||
-		len([]rune(v.MeasurementService)) > 100 || len([]rune(v.ReplyWindow)) > 100 {
+		len([]rune(v.MeasurementService)) > 100 || len([]rune(v.ReplyWindow)) > 100 ||
+		len([]rune(v.WechatID)) > 40 {
 		return bad("店铺信息长度不合适")
+	}
+	if len([]rune(v.WechatQrMediaID)) > 100 {
+		return bad("图片编号不正确")
 	}
 	if v.Phone != "" && !validPhone(v.Phone) {
 		return bad("请填写正确的联系电话")
@@ -366,7 +405,18 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) error {
 	if v.BookingStatus != "open" && v.BookingStatus != "busy" && v.BookingStatus != "paused" {
 		return bad("接单状态不正确")
 	}
-	if e := s.Repo.PutSettings(r.Context(), v); e != nil {
+	if v.WechatQrMediaID != "" {
+		if e := s.validateMedia(r.Context(), []string{v.WechatQrMediaID}, "shop", ""); e != nil {
+			return e
+		}
+	}
+	stored := v
+	stored.WechatQr = nil
+	if e := s.Repo.PutSettings(r.Context(), stored); e != nil {
+		return e
+	}
+	v, e := s.hydrateSettings(r.Context(), stored)
+	if e != nil {
 		return e
 	}
 	write(w, 200, v)

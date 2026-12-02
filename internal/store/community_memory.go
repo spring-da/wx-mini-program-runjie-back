@@ -12,6 +12,49 @@ func (m *Memory) publicCase(id string) bool {
 	return ok && !m.deletedCases[id] && c.Kind == "case" && c.Published
 }
 
+func (m *Memory) AdminComments(_ context.Context, page Page) ([]domain.AdminCaseComment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := []domain.AdminCaseComment{}
+	for _, c := range m.comments {
+		if c.Deleted || m.deletedCases[c.CaseID] {
+			continue
+		}
+		k, ok := m.contents[c.CaseID]
+		if !ok || k.Kind != "case" {
+			continue
+		}
+		if page.CommentRole == "visitor" && c.Merchant {
+			continue
+		}
+		if page.CommentRole == "merchant" && !c.Merchant {
+			continue
+		}
+		if c.ParentID != "" {
+			parent := m.comments[c.ParentID]
+			c.ReplyTo = parent.Author
+			if parent.Deleted {
+				c.ReplyTo = "已删除的评论"
+			}
+		}
+		if !matchesWords(page.Search, c.Text, c.Author, k.Title) {
+			continue
+		}
+		rows = append(rows, domain.AdminCaseComment{
+			CaseComment: c,
+			CaseID:      c.CaseID,
+			CaseTitle:   k.Title,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].ID > rows[j].ID
+		}
+		return rows[i].CreatedAt.After(rows[j].CreatedAt)
+	})
+	return clone(pageSlice(rows, page)), nil
+}
+
 func (m *Memory) CaseActivity(_ context.Context, id, user string) (domain.CaseActivity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

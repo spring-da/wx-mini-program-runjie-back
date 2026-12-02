@@ -124,12 +124,28 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	return s.postCaseComment(w, r, u, c, false)
+}
+
+func (s *Server) adminReplyComment(w http.ResponseWriter, r *http.Request) error {
+	u, err := s.admin(r)
+	if err != nil {
+		return err
+	}
+	c, err := s.publicCase(r)
+	if err != nil {
+		return err
+	}
+	return s.postCaseComment(w, r, u, c, true)
+}
+
+func (s *Server) postCaseComment(w http.ResponseWriter, r *http.Request, u domain.User, c domain.Content, forceMerchant bool) error {
 	var v struct {
 		Text       string `json:"text"`
 		ParentID   string `json:"parentId"`
 		RequestKey string `json:"requestKey"`
 	}
-	if err = decode(w, r, &v); err != nil {
+	if err := decode(w, r, &v); err != nil {
 		return err
 	}
 	v.Text = strings.TrimSpace(v.Text)
@@ -145,7 +161,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request) error {
 		return bad("评论编号不正确，请重新编辑")
 	}
 	comment := domain.CaseComment{ID: newID("cc_"), CaseID: c.ID, UserID: u.ID, RequestKey: v.RequestKey,
-		ParentID: v.ParentID, Text: v.Text, CreatedAt: time.Now().UTC(), Merchant: u.Role == "admin"}
+		ParentID: v.ParentID, Text: v.Text, CreatedAt: time.Now().UTC(), Merchant: forceMerchant || u.Role == "admin"}
 	sum := sha256.Sum256([]byte(c.ID + "|" + u.ID))
 	comment.Author = "访客 " + strings.ToUpper(hex.EncodeToString(sum[:3]))
 	if comment.Merchant {
@@ -185,6 +201,38 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request) error {
 		return store.ErrConflict
 	}
 	write(w, 201, publicComment(saved, u))
+	return nil
+}
+
+func (s *Server) adminComments(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.admin(r); err != nil {
+		return err
+	}
+	page, err := parseListPage(r.URL.Query())
+	if err != nil {
+		return err
+	}
+	switch role := r.URL.Query().Get("role"); role {
+	case "", "visitor", "merchant":
+		page.CommentRole = role
+	default:
+		return bad("留言筛选条件不正确")
+	}
+	limit := page.Limit
+	page.Limit++
+	items, err := s.Repo.AdminComments(r.Context(), page)
+	if err != nil {
+		return err
+	}
+	hasMore := len(items) > limit
+	if hasMore {
+		items = items[:limit]
+	}
+	for i := range items {
+		items[i].CanDelete = true
+		items[i].Mine = items[i].Merchant
+	}
+	write(w, 200, listResult[domain.AdminCaseComment]{Items: items, HasMore: hasMore})
 	return nil
 }
 

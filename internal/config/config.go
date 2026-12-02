@@ -19,6 +19,7 @@ type Config struct {
 	DevAdmins                                                                           []string
 	TrustedProxyCIDRs                                                                   []netip.Prefix
 	Storage, LocalDir, MediaKey, OSSRegion, OSSBucket, OSSEndpoint, OSSKeyID, OSSSecret string
+	NotifyWebhookURL, NotifyWebhookSecret                                               string
 }
 
 // LoadDotEnv never overrides environment values supplied by Docker or the shell.
@@ -95,6 +96,21 @@ func Load() (Config, error) {
 	}
 	if c.Storage == "oss" && (c.OSSRegion == "" || c.OSSBucket == "" || c.OSSKeyID == "" || c.OSSSecret == "") {
 		return c, errors.New("OSS configuration is incomplete")
+	}
+	c.NotifyWebhookURL = strings.TrimSpace(os.Getenv("NOTIFY_WEBHOOK_URL"))
+	c.NotifyWebhookSecret = strings.TrimSpace(os.Getenv("NOTIFY_WEBHOOK_SECRET"))
+	if c.NotifyWebhookURL != "" {
+		parsed, err := url.Parse(c.NotifyWebhookURL)
+		if err != nil || parsed.Hostname() == "" {
+			return c, errors.New("NOTIFY_WEBHOOK_URL must be a valid HTTP or HTTPS URL")
+		}
+		if c.Env == "production" {
+			if parsed.Scheme != "https" {
+				return c, errors.New("production NOTIFY_WEBHOOK_URL must use HTTPS")
+			}
+		} else if parsed.Scheme != "http" && parsed.Scheme != "https" {
+			return c, errors.New("NOTIFY_WEBHOOK_URL must use HTTP or HTTPS")
+		}
 	}
 	return c, nil
 }

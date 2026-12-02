@@ -8,7 +8,7 @@ import (
 
 func clearEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"APP_ENV", "LISTEN_ADDR", "PUBLIC_BASE_URL", "DATABASE_URL", "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSSLMODE", "WECHAT_APP_ID", "WECHAT_APP_SECRET", "ADMIN_PASSWORD", "ALLOW_DEV_LOGIN", "DEV_LOGIN_KEY", "STORAGE_DRIVER", "MEDIA_SIGNING_KEY", "OSS_REGION", "OSS_BUCKET", "OSS_ENDPOINT", "OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET", "TRUSTED_PROXY_CIDRS"} {
+	for _, key := range []string{"APP_ENV", "LISTEN_ADDR", "PUBLIC_BASE_URL", "DATABASE_URL", "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSSLMODE", "WECHAT_APP_ID", "WECHAT_APP_SECRET", "ADMIN_PASSWORD", "ALLOW_DEV_LOGIN", "DEV_LOGIN_KEY", "STORAGE_DRIVER", "MEDIA_SIGNING_KEY", "OSS_REGION", "OSS_BUCKET", "OSS_ENDPOINT", "OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET", "TRUSTED_PROXY_CIDRS", "NOTIFY_WEBHOOK_URL", "NOTIFY_WEBHOOK_SECRET"} {
 		t.Setenv(key, "")
 	}
 }
@@ -75,5 +75,38 @@ func TestDockerDatabasePasswordEscaping(t *testing.T) {
 	password, _ := u.User.Password()
 	if password != "special@:/?#% password" || u.Host != "db:5432" || u.Query().Get("sslmode") != "disable" {
 		t.Fatal("database URL credentials corrupted")
+	}
+}
+
+func TestNotifyWebhookConfigValidation(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("NOTIFY_WEBHOOK_URL", "not-a-url")
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted invalid webhook URL")
+	}
+	t.Setenv("NOTIFY_WEBHOOK_URL", "http://127.0.0.1:18999/hook")
+	if c, err := Load(); err != nil || c.NotifyWebhookURL != "http://127.0.0.1:18999/hook" {
+		t.Fatalf("development webhook failed: %+v %v", c, err)
+	}
+
+	clearEnv(t)
+	t.Setenv("APP_ENV", "production")
+	for k, v := range map[string]string{
+		"DATABASE_URL": "postgres://db/runjie", "WECHAT_APP_ID": "wx-test", "WECHAT_APP_SECRET": "secret",
+		"ADMIN_PASSWORD": "test-strong-admin-password", "MEDIA_SIGNING_KEY": strings.Repeat("x", 32),
+		"STORAGE_DRIVER": "oss", "PUBLIC_BASE_URL": "https://api.example.com:18443",
+		"OSS_REGION": "cn-hangzhou", "OSS_BUCKET": "private", "OSS_ACCESS_KEY_ID": "id", "OSS_ACCESS_KEY_SECRET": "secret",
+	} {
+		t.Setenv(k, v)
+	}
+	t.Setenv("NOTIFY_WEBHOOK_URL", "http://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc")
+	if _, err := Load(); err == nil {
+		t.Fatal("production accepted non-HTTPS webhook URL")
+	}
+	t.Setenv("NOTIFY_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc")
+	t.Setenv("NOTIFY_WEBHOOK_SECRET", "top-secret")
+	if c, err := Load(); err != nil || c.NotifyWebhookSecret != "top-secret" {
+		t.Fatalf("production HTTPS webhook failed: %+v %v", c, err)
 	}
 }

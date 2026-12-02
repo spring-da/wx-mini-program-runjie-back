@@ -4,7 +4,68 @@ import (
 	"context"
 	"database/sql"
 	"runjie-sofa-interface/internal/domain"
+	"strings"
 )
+
+func (p *Postgres) AdminComments(ctx context.Context, page Page) ([]domain.AdminCaseComment, error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT c.id,c.case_id,c.user_id,c.request_key,COALESCE(c.parent_id,''),
+		c.author,c.merchant,c.body,c.created_at,c.deleted_at IS NOT NULL,COALESCE(k.data->>'title','')
+		FROM rj_case_comments c
+		JOIN rj_content k ON k.id=c.case_id AND k.data->>'deletedAt' IS NULL
+		WHERE c.deleted_at IS NULL AND k.kind='case'
+		AND ($3='' OR ($3='merchant' AND c.merchant) OR ($3='visitor' AND NOT c.merchant))
+		AND NOT EXISTS (SELECT 1 FROM unnest($4::text[]) AS words(word)
+			WHERE strpos(lower(concat_ws(' ', c.body, c.author, COALESCE(k.data->>'title',''))), words.word)=0)
+		ORDER BY c.created_at DESC,c.id DESC LIMIT $1 OFFSET $2`,
+		page.Limit, page.Offset, page.CommentRole, strings.Fields(strings.ToLower(page.Search)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	comments := []domain.AdminCaseComment{}
+	for rows.Next() {
+		var c domain.CaseComment
+		var caseTitle string
+		if err := rows.Scan(&c.ID, &c.CaseID, &c.UserID, &c.RequestKey, &c.ParentID, &c.Author, &c.Merchant, &c.Text, &c.CreatedAt, &c.Deleted, &caseTitle); err != nil {
+			return nil, translate(err)
+		}
+		comments = append(comments, domain.AdminCaseComment{
+			CaseComment: c,
+			CaseID:      c.CaseID,
+			CaseTitle:   caseTitle,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	parents := []string{}
+	for _, item := range comments {
+		if item.ParentID != "" {
+			parents = append(parents, item.ParentID)
+		}
+	}
+	if len(parents) == 0 {
+		return comments, nil
+	}
+	parentRows, err := p.db.QueryContext(ctx, `SELECT id,CASE WHEN deleted_at IS NULL THEN author ELSE '已删除的评论' END
+		FROM rj_case_comments WHERE id=ANY($1::text[])`, parents)
+	if err != nil {
+		return nil, err
+	}
+	defer parentRows.Close()
+	names := map[string]string{}
+	for parentRows.Next() {
+		var id, name string
+		if err := parentRows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		names[id] = name
+	}
+	for i := range comments {
+		comments[i].ReplyTo = names[comments[i].ParentID]
+	}
+	return comments, parentRows.Err()
+}
 
 func (p *Postgres) CaseActivity(ctx context.Context, id, user string) (domain.CaseActivity, error) {
 	a := domain.CaseActivity{}

@@ -45,3 +45,4 @@ CREATE TABLE IF NOT EXISTS rj_case_comments (
  created_at timestamptz NOT NULL, deleted_at timestamptz, UNIQUE(user_id,request_key)
 );
 CREATE INDEX IF NOT EXISTS rj_case_comment_page ON rj_case_comments(case_id,created_at DESC,id DESC) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS rj_case_comment_admin_page ON rj_case_comments(created_at DESC,id DESC) WHERE deleted_at IS NULL;

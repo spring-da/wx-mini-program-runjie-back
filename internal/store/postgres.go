@@ -334,7 +334,8 @@ func (p *Postgres) OrderPage(ctx context.Context, user string, page Page, compac
 			WHEN 'replied' THEN `+orderHasReply+` WHEN 'unreplied' THEN NOT `+orderHasReply+`
 			ELSE `+orderFollowUp+`=$4 END
 		AND NOT EXISTS (SELECT 1 FROM unnest($5::text[]) AS words(word)
-			WHERE strpos(lower(concat_ws(' ', data->>'name', data->>'phone', data->>'village', id, data->>'needs')), words.word)=0)
+			WHERE strpos(lower(concat_ws(' ', data->>'name', data->>'phone', data->>'village', id, data->>'needs',
+				CASE WHEN $1='' THEN data->>'internalNote' END)), words.word)=0)
 		ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3`, user, page.Limit, page.Offset, page.FollowUp,
 		strings.Fields(strings.ToLower(page.Search))))
 }

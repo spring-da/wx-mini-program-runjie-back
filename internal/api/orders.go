@@ -149,6 +149,9 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
+	if saved.ID == o.ID {
+		s.notifyInquiryAsync("inquiry.created", saved)
+	}
 	return s.sendOrder(w, r, saved, false)
 }
 func (s *Server) orders(w http.ResponseWriter, r *http.Request) error {
@@ -419,7 +422,11 @@ func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, v domai
 	v.FollowUp = "customer_updated"
 	v.UpdatedAt = time.Now()
 	v.Version++
-	return s.updateOrder(w, r, v, a.Version, false)
+	if err := s.updateOrder(w, r, v, a.Version, false); err != nil {
+		return err
+	}
+	s.notifyInquiryAsync("inquiry.supplemented", v)
+	return nil
 }
 
 func (s *Server) adminOrderAction(w http.ResponseWriter, r *http.Request) error {

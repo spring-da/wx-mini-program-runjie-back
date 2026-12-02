@@ -32,7 +32,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	purpose := r.URL.Query().Get("purpose")
-	if purpose != "consultation" && purpose != "case" && purpose != "fabric" && purpose != "carousel" {
+	if purpose != "consultation" && purpose != "case" && purpose != "fabric" && purpose != "carousel" && purpose != "shop" {
 		return bad("图片用途不正确")
 	}
 	if purpose != "consultation" {

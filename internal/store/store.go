@@ -15,6 +15,7 @@ type Page struct {
 	Search        string
 	Content       ContentFilter
 	FollowUp      string
+	CommentRole   string
 }
 
 type ContentFilter struct {
@@ -37,6 +38,7 @@ type Repository interface {
 	FavoriteCases(context.Context, string, Page) ([]domain.Content, error)
 	CaseComments(context.Context, string, Page) ([]domain.CaseComment, error)
 	CaseComment(context.Context, string, string) (domain.CaseComment, error)
+	AdminComments(context.Context, Page) ([]domain.AdminCaseComment, error)
 	CommentByRequestKey(context.Context, string, string) (domain.CaseComment, error)
 	CreateCaseComment(context.Context, domain.CaseComment) (domain.CaseComment, error)
 	DeleteCaseComment(context.Context, string, string, string, bool) error

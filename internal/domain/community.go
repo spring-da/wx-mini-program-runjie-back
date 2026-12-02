@@ -31,3 +31,9 @@ type CaseComment struct {
 	Mine       bool      `json:"mine"`
 	CanDelete  bool      `json:"canDelete"`
 }
+
+type AdminCaseComment struct {
+	CaseComment
+	CaseID    string `json:"caseId"`
+	CaseTitle string `json:"caseTitle"`
+}

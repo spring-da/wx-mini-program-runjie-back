@@ -83,7 +83,10 @@ func (s *Server) adminSession(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.admin(r); err != nil {
 		return err
 	}
-	write(w, 200, map[string]bool{"unlocked": true})
+	write(w, 200, map[string]bool{
+		"unlocked":         true,
+		"notifyConfigured": strings.TrimSpace(s.Config.NotifyWebhookURL) != "",
+	})
 	return nil
 }
 

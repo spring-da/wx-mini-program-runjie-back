@@ -26,6 +26,9 @@ type Settings struct {
 	ReplyWindow        string `json:"replyWindow,omitempty"`
 	BookingStatus      string `json:"bookingStatus"`
 	BookingNotice      string `json:"bookingNotice"`
+	WechatID           string `json:"wechatId,omitempty"`
+	WechatQrMediaID    string `json:"wechatQrMediaId,omitempty"`
+	WechatQr           *Media `json:"wechatQr,omitempty"`
 }
 
 type CarouselSlide struct {

@@ -265,8 +265,12 @@ func (m *Memory) listOrders(user string, page Page, summary bool) ([]domain.Orde
 	defer m.mu.Unlock()
 	r := []domain.Order{}
 	for _, v := range m.orders {
+		searchFields := []string{v.Name, v.Phone, v.Village, v.ID, v.Needs}
+		if user == "" {
+			searchFields = append(searchFields, v.InternalNote)
+		}
 		if (user == "" || v.UserID == user) && matchesFollowUp(v, page.FollowUp) &&
-			matchesWords(page.Search, v.Name, v.Phone, v.Village, v.ID, v.Needs) {
+			matchesWords(page.Search, searchFields...) {
 			r = append(r, v)
 		}
 	}
