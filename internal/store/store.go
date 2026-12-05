@@ -39,6 +39,14 @@ type Repository interface {
 	CaseComments(context.Context, string, Page) ([]domain.CaseComment, error)
 	CaseComment(context.Context, string, string) (domain.CaseComment, error)
 	AdminComments(context.Context, Page) ([]domain.AdminCaseComment, error)
+	AdminOverview(context.Context, bool, time.Time, int) (domain.AdminOverview, error)
+	IsUserBlocked(context.Context, string) (bool, string, error)
+	BlockedUserMap(context.Context, []string) (map[string]bool, error)
+	SetUserBlocked(context.Context, string, bool, string, string) error
+	BlockedUsers(context.Context, string) ([]domain.BlockedUser, error)
+	CreateModerationLog(context.Context, domain.ModerationLog) error
+	ModerationLogs(context.Context, Page) ([]domain.ModerationLog, error)
+	UserEvidence(context.Context, string) (domain.UserEvidence, error)
 	CommentByRequestKey(context.Context, string, string) (domain.CaseComment, error)
 	CreateCaseComment(context.Context, domain.CaseComment) (domain.CaseComment, error)
 	DeleteCaseComment(context.Context, string, string, string, bool) error
@@ -47,6 +55,7 @@ type Repository interface {
 	ContentStyles(context.Context, bool) ([]string, error)
 	Content(context.Context, string) (domain.Content, error)
 	PutContent(context.Context, domain.Content) error
+	SetContentPinned(context.Context, string, bool) (domain.Content, error)
 	DeleteCase(context.Context, string) error
 	Media(context.Context, string) (domain.Media, error)
 	MediaByIDs(context.Context, []string) (map[string]domain.Media, error)

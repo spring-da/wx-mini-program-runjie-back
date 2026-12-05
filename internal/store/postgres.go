@@ -54,6 +54,7 @@ func verifyRuntimeRole(ctx context.Context, db *sql.DB) error {
 	const query = `SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls,
 		to_regclass('rj_orders') IS NOT NULL AND to_regclass('rj_media_upload_usage') IS NOT NULL
 		AND to_regclass('rj_case_reactions') IS NOT NULL AND to_regclass('rj_case_comments') IS NOT NULL
+		AND to_regclass('rj_blocked_users') IS NOT NULL AND to_regclass('rj_moderation_logs') IS NOT NULL
 		FROM pg_roles WHERE rolname = current_user`
 	if err := db.QueryRowContext(ctx, query).Scan(&elevated, &ready); err != nil {
 		return err

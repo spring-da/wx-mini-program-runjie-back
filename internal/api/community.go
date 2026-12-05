@@ -190,7 +190,12 @@ func (s *Server) postCaseComment(w http.ResponseWriter, r *http.Request, u domai
 	if !s.limits.allow("case-comment:"+u.ID, 10, 10*time.Minute) {
 		return apiError{429, "评论发送较频繁，请稍后再试"}
 	}
-	if err = s.checkComment(r.Context(), u, v.Text); err != nil {
+	if !forceMerchant && u.Role != "admin" {
+		if err = s.checkUserNotBlocked(r, u, "case_comment", v.Text); err != nil {
+			return err
+		}
+	}
+	if err = s.moderateUserText(r, u, "case_comment", 2, v.Text, "这段评论暂不能公开，请调整内容后重试"); err != nil {
 		return err
 	}
 	saved, err = s.Repo.CreateCaseComment(r.Context(), comment)
@@ -228,9 +233,30 @@ func (s *Server) adminComments(w http.ResponseWriter, r *http.Request) error {
 	if hasMore {
 		items = items[:limit]
 	}
+	userIDs := make([]string, 0, len(items))
 	for i := range items {
+		uid := items[i].UserID
+		if uid == "" {
+			uid = items[i].CaseComment.UserID
+		}
+		if items[i].Merchant {
+			items[i].UserID = ""
+		} else if uid != "" {
+			items[i].UserID = uid
+			items[i].UserTag = domain.VisitorTag(uid)
+			userIDs = append(userIDs, uid)
+		}
 		items[i].CanDelete = true
 		items[i].Mine = items[i].Merchant
+	}
+	blockedMap, err := s.Repo.BlockedUserMap(r.Context(), userIDs)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if items[i].UserID != "" {
+			items[i].UserBlocked = blockedMap[items[i].UserID]
+		}
 	}
 	write(w, 200, listResult[domain.AdminCaseComment]{Items: items, HasMore: hasMore})
 	return nil

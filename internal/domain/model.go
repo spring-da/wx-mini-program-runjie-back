@@ -39,7 +39,7 @@ type CarouselSlide struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		Name: "闰姐沙发换衣铺", Tagline: "换个沙发套，家里新模样。",
+		Name: "闰姐的沙发衣橱", Tagline: "换个沙发套，家里新模样。",
 		Introduction: "闰姐在家做沙发套，一针一线认真做。先看看换新案例，聊清布料、尺寸和价格，再安排制作。",
 		ServiceArea:  "服务区域待闰姐补充，请先咨询", ContactHours: "做活时回复可能稍慢，请耐心等待",
 		BookingStatus: "open", BookingNotice: "先聊需求，再确认报价与工期",
@@ -76,6 +76,7 @@ type Content struct {
 	Available      bool      `json:"available"`
 	Published      bool      `json:"published"`
 	Sort           int       `json:"sort"`
+	PinnedFromSort *int      `json:"pinnedFromSort,omitempty"`
 	MediaIDs       []string  `json:"mediaIds"`
 	BeforeMediaIDs []string  `json:"beforeMediaIds"`
 	Images         []Media   `json:"images"`
@@ -139,6 +140,9 @@ type Order struct {
 	Replies        []Reply          `json:"replies"`
 	InternalNote   string           `json:"internalNote,omitempty"`
 	FollowUp       string           `json:"followUp,omitempty"`
+	SubmitIP       string           `json:"submitIp,omitempty"`
+	UserTag        string           `json:"userTag,omitempty"`
+	UserBlocked    bool             `json:"userBlocked,omitempty"`
 	ChangeRequest  string           `json:"changeRequest"`
 	CreatedAt      time.Time        `json:"createdAt"`
 	UpdatedAt      time.Time        `json:"updatedAt"`

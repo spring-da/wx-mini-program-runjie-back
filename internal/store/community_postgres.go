@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"runjie-sofa-interface/internal/domain"
 	"strings"
+	"time"
 )
 
 func (p *Postgres) AdminComments(ctx context.Context, page Page) ([]domain.AdminCaseComment, error) {
@@ -33,6 +35,7 @@ func (p *Postgres) AdminComments(ctx context.Context, page Page) ([]domain.Admin
 			CaseComment: c,
 			CaseID:      c.CaseID,
 			CaseTitle:   caseTitle,
+			UserID:      c.UserID,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -225,4 +228,130 @@ func (p *Postgres) DeleteCaseComment(ctx context.Context, id, comment, user stri
 		return ErrNotFound
 	}
 	return err
+}
+
+func (p *Postgres) AdminOverview(ctx context.Context, hideFixtures bool, recentSince time.Time, topLimit int) (domain.AdminOverview, error) {
+	if topLimit <= 0 {
+		topLimit = 3
+	}
+	pendingOrders, err := p.PendingOrderCount(ctx)
+	if err != nil {
+		return domain.AdminOverview{}, err
+	}
+	out := domain.AdminOverview{
+		PendingOrders: pendingOrders,
+		TopCases:      []domain.PopularCase{},
+	}
+	const statsQuery = `SELECT
+		(SELECT count(*) FROM rj_content WHERE kind='case' AND published AND data->>'deletedAt' IS NULL AND (NOT $1 OR left(id, 8) <> 'c_debug_')),
+		(SELECT count(*) FROM rj_content WHERE kind='case' AND NOT published AND data->>'deletedAt' IS NULL AND (NOT $1 OR left(id, 8) <> 'c_debug_')),
+		(SELECT count(*) FROM rj_content WHERE kind='fabric' AND published AND data->>'deletedAt' IS NULL AND (NOT $1 OR left(id, 8) <> 'c_debug_')),
+		(SELECT count(*) FROM rj_case_comments cm JOIN rj_content k ON k.id=cm.case_id
+			WHERE cm.deleted_at IS NULL AND NOT cm.merchant AND cm.created_at >= $2
+			AND k.kind='case' AND k.data->>'deletedAt' IS NULL AND (NOT $1 OR left(k.id, 8) <> 'c_debug_')),
+		(SELECT count(*) FROM rj_case_reactions r JOIN rj_content k ON k.id=r.case_id
+			WHERE r.liked AND k.kind='case' AND k.published AND k.data->>'deletedAt' IS NULL AND (NOT $1 OR left(k.id, 8) <> 'c_debug_')),
+		(SELECT count(*) FROM rj_case_reactions r JOIN rj_content k ON k.id=r.case_id
+			WHERE r.favorited AND k.kind='case' AND k.published AND k.data->>'deletedAt' IS NULL AND (NOT $1 OR left(k.id, 8) <> 'c_debug_'))`
+	if err := p.db.QueryRowContext(ctx, statsQuery, hideFixtures, recentSince).Scan(
+		&out.PublishedCases,
+		&out.DraftCases,
+		&out.PublishedFabrics,
+		&out.RecentVisitorComments,
+		&out.TotalLikes,
+		&out.TotalFavorites,
+	); err != nil {
+		return domain.AdminOverview{}, err
+	}
+	const topQuery = `SELECT k.id, COALESCE(k.data->>'title',''), COALESCE(k.data->>'category',''),
+		COALESCE(k.data->'mediaIds'->>0,''), k.sort_order,
+		COALESCE(rx.likes, 0), COALESCE(rx.favorites, 0), COALESCE(cm.comments, 0)
+		FROM rj_content k
+		LEFT JOIN (
+			SELECT case_id,
+				count(*) FILTER (WHERE liked) AS likes,
+				count(*) FILTER (WHERE favorited) AS favorites
+			FROM rj_case_reactions GROUP BY case_id
+		) rx ON rx.case_id = k.id
+		LEFT JOIN (
+			SELECT case_id, count(*) AS comments
+			FROM rj_case_comments WHERE deleted_at IS NULL GROUP BY case_id
+		) cm ON cm.case_id = k.id
+		WHERE k.kind='case' AND k.published AND k.data->>'deletedAt' IS NULL
+			AND (NOT $1 OR left(k.id, 8) <> 'c_debug_')
+			AND (COALESCE(rx.likes, 0) + COALESCE(rx.favorites, 0) + COALESCE(cm.comments, 0)) > 0
+		ORDER BY (COALESCE(rx.favorites, 0) * 2 + COALESCE(rx.likes, 0) + COALESCE(cm.comments, 0)) DESC,
+			COALESCE(rx.favorites, 0) DESC, COALESCE(rx.likes, 0) DESC,
+			k.sort_order ASC, k.updated_at DESC, k.id ASC
+		LIMIT $2`
+	rows, err := p.db.QueryContext(ctx, topQuery, hideFixtures, topLimit)
+	if err != nil {
+		return domain.AdminOverview{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item domain.PopularCase
+		if err := rows.Scan(
+			&item.ID,
+			&item.Title,
+			&item.Category,
+			&item.CoverMediaID,
+			&item.Sort,
+			&item.LikeCount,
+			&item.FavoriteCount,
+			&item.CommentCount,
+		); err != nil {
+			return domain.AdminOverview{}, err
+		}
+		out.TopCases = append(out.TopCases, item)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) SetContentPinned(ctx context.Context, id string, pinned bool) (domain.Content, error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Content{}, err
+	}
+	defer tx.Rollback()
+	c, err := readJSON[domain.Content](tx.QueryRowContext(ctx, `SELECT data FROM rj_content WHERE id=$1 AND data->>'deletedAt' IS NULL FOR UPDATE`, id))
+	if err != nil {
+		return domain.Content{}, err
+	}
+	if pinned {
+		if c.Sort >= 0 {
+			prev := c.Sort
+			c.PinnedFromSort = &prev
+		}
+		var minSort int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(sort_order), 0) FROM rj_content WHERE kind=$1 AND data->>'deletedAt' IS NULL AND id<>$2`, c.Kind, id).Scan(&minSort); err != nil {
+			return domain.Content{}, err
+		}
+		if minSort > 0 {
+			minSort = 0
+		}
+		target := minSort - 10
+		if minSort <= -2147483630 {
+			target = -2147483640
+		}
+		c.Sort = target
+	} else {
+		target := 0
+		if c.PinnedFromSort != nil && *c.PinnedFromSort >= 0 {
+			target = *c.PinnedFromSort
+		}
+		c.Sort = target
+		c.PinnedFromSort = nil
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return domain.Content{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE rj_content SET sort_order=$2, data=$3 WHERE id=$1`, id, c.Sort, b); err != nil {
+		return domain.Content{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Content{}, err
+	}
+	return c, nil
 }

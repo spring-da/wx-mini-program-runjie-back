@@ -21,9 +21,11 @@ type Memory struct {
 	media        map[string]domain.Media
 	orders       map[string]domain.Order
 	settings     domain.Settings
-	carousel     []domain.CarouselSlide
-	reactions    map[string]domain.CaseReaction
-	comments     map[string]domain.CaseComment
+	carousel       []domain.CarouselSlide
+	reactions      map[string]domain.CaseReaction
+	comments       map[string]domain.CaseComment
+	blockedUsers   map[string]domain.BlockedUser
+	moderationLogs []domain.ModerationLog
 }
 
 func NewMemory() *Memory {

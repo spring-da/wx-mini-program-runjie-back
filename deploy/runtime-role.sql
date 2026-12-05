@@ -21,3 +21,5 @@ GRANT SELECT, INSERT, DELETE ON rj_sessions TO runjie_api;
 GRANT SELECT, INSERT, UPDATE ON rj_settings, rj_home_carousel, rj_content, rj_orders TO runjie_api;
 GRANT SELECT, INSERT ON rj_media TO runjie_api;
 GRANT SELECT, INSERT, UPDATE ON rj_case_reactions, rj_case_comments TO runjie_api;
+GRANT SELECT, INSERT, UPDATE, DELETE ON rj_blocked_users TO runjie_api;
+GRANT SELECT, INSERT ON rj_moderation_logs TO runjie_api;

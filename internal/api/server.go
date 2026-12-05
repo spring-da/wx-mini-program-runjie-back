@@ -35,6 +35,8 @@ type Server struct {
 	wechatTokenMu     sync.Mutex
 	wechatToken       string
 	wechatTokenExpiry time.Time
+	wxacodeMu         sync.Mutex
+	wxacodeCache      map[string]cachedWxacode
 }
 type apiError struct {
 	status  int
@@ -61,6 +63,7 @@ func New(c config.Config, r store.Repository, b storage.Storage) *Server {
 		notifySlots:  make(chan struct{}, 8),
 		signingKey:   k,
 		limits:       newRequestLimits(),
+		wxacodeCache: map[string]cachedWxacode{},
 	}
 }
 func (s *Server) Handler() http.Handler {
@@ -71,10 +74,12 @@ func (s *Server) Handler() http.Handler {
 			return nil
 		},
 		"GET /readyz":       s.ready,
-		"GET /api/settings": s.settings, "POST /api/auth/wechat": s.login, "POST /api/auth/development": s.devLogin, "GET /api/me": s.me,
+		"GET /api/settings": s.settings, "GET /api/wxacode": s.wxacode, "POST /api/auth/wechat": s.login, "POST /api/auth/development": s.devLogin, "GET /api/me": s.me,
 		"GET /api/content": s.contents, "GET /api/content/{id}": s.content, "POST /api/orders": s.createOrder, "GET /api/orders": s.orders, "GET /api/orders/{id}": s.order, "POST /api/orders/{id}/action": s.orderAction,
 		"POST /api/media": s.upload, "GET /api/media/{id}/file": s.mediaFile, "GET /api/media/{id}/private": s.privateMediaFile, "GET /api/media/consultation-draft": s.consultationDraftMedia,
 		"GET /api/admin/content": s.adminContents, "PUT /api/admin/content/{id}": s.saveContent,
+		"GET /api/admin/overview":                         s.adminOverview,
+		"POST /api/admin/content/{id}/pin":                s.pinContent,
 		"GET /api/admin/orders": s.adminOrders, "GET /api/admin/orders/{id}": s.adminOrder, "POST /api/admin/orders/{id}/action": s.adminOrderAction,
 		"PUT /api/admin/settings":                         s.saveSettings,
 		"POST /api/admin/notify/test":                     s.testNotify,
@@ -93,6 +98,9 @@ func (s *Server) Handler() http.Handler {
 		"GET /api/admin/comments":                         s.adminComments,
 		"POST /api/admin/cases/{id}/comments":             s.adminReplyComment,
 		"DELETE /api/admin/cases/{id}/comments/{comment}": s.moderateComment,
+		"GET /api/admin/moderation":                       s.adminModeration,
+		"POST /api/admin/users/{id}/block":                s.adminBlockUser,
+		"GET /api/admin/users/{id}/evidence":              s.adminUserEvidence,
 		"GET /api/favorites":                              s.favorites,
 	}
 	for pattern, h := range routes {
@@ -125,6 +133,8 @@ func (s *Server) Handler() http.Handler {
 		if (r.Method == http.MethodPost && r.URL.Path == "/api/media") || strings.HasSuffix(r.URL.Path, "/private") ||
 			(strings.HasSuffix(r.URL.Path, "/file") && r.URL.Query().Get("variant") == mediaPreviewVariant) {
 			timeout = 30 * time.Second
+		} else if r.URL.Path == "/api/wxacode" {
+			timeout = 15 * time.Second
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
@@ -642,9 +652,16 @@ func (s *Server) saveContent(w http.ResponseWriter, r *http.Request) error {
 	v.ID = r.PathValue("id")
 	if v.ID == "new" {
 		v.ID = newID("c_")
+		v.PinnedFromSort = nil
 	} else {
-		if _, e := s.Repo.Content(r.Context(), v.ID); e != nil {
+		existing, e := s.Repo.Content(r.Context(), v.ID)
+		if e != nil {
 			return e
+		}
+		if v.Sort >= 0 {
+			v.PinnedFromSort = nil
+		} else if v.PinnedFromSort == nil {
+			v.PinnedFromSort = existing.PinnedFromSort
 		}
 	}
 	if v.Kind != "case" && v.Kind != "fabric" {

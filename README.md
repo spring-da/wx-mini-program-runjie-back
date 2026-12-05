@@ -1,4 +1,4 @@
-# 闰姐沙发换衣铺 · Go 后端
+# 闰姐的沙发衣橱 · Go 后端
 
 生产 API 为 `https://springda.top:18443/api`，服务器项目目录为 `/app/deploy/runjie-sofa-interface`。上传和更新见 [WinSCP 部署速查](docs/ubuntu-24.04-deploy.md)。
 

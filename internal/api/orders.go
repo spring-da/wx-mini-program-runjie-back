@@ -106,6 +106,17 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
+	var locName, locAddress string
+	if location != nil {
+		locName, locAddress = location.Name, location.Address
+	}
+	combinedText := joinModerationFields(v.Name, v.Village, locName, locAddress, v.SofaType, v.Needs)
+	if e = s.checkUserNotBlocked(r, u, "order_create", combinedText); e != nil {
+		return e
+	}
+	if e = s.moderateUserText(r, u, "order_create", 3, combinedText, "提交内容包含不文明或敏感词，请文明用语并调整后重试"); e != nil {
+		return e
+	}
 	if v.Village == "" && location == nil {
 		return bad("请填写所在村镇或选择地图位置")
 	}
@@ -131,7 +142,7 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	now := time.Now()
-	o := domain.Order{ID: newID("o_"), UserID: u.ID, RequestKey: v.RequestKey, Name: strings.TrimSpace(v.Name), Phone: v.Phone, Village: v.Village, Location: location, SofaType: v.SofaType, Needs: v.Needs, DesiredDate: v.DesiredDate, ReferenceID: v.ReferenceID, MediaIDs: v.MediaIDs, Status: "pending", Version: 1, Quotes: []domain.Quote{}, Events: []domain.Event{{Status: "pending", Text: "需求已收到，等待闰姐与您沟通", At: now}}, CreatedAt: now, UpdatedAt: now}
+	o := domain.Order{ID: newID("o_"), UserID: u.ID, RequestKey: v.RequestKey, Name: strings.TrimSpace(v.Name), Phone: v.Phone, Village: v.Village, Location: location, SofaType: v.SofaType, Needs: v.Needs, DesiredDate: v.DesiredDate, ReferenceID: v.ReferenceID, MediaIDs: v.MediaIDs, Status: "pending", Version: 1, Quotes: []domain.Quote{}, Events: []domain.Event{{Status: "pending", Text: "需求已收到，等待闰姐与您沟通", At: now}}, SubmitIP: s.clientIP(r), CreatedAt: now, UpdatedAt: now}
 	if v.ReferenceID != "" {
 		c, e := s.Repo.Content(r.Context(), v.ReferenceID)
 		if errors.Is(e, store.ErrNotFound) || (e == nil && (!c.Published || s.hiddenFixture(c.ID))) {
@@ -208,6 +219,9 @@ func (s *Server) listOrders(w http.ResponseWriter, r *http.Request, user string,
 		if !admin {
 			list[i].InternalNote = ""
 			list[i].FollowUp = ""
+			list[i].SubmitIP = ""
+			list[i].UserTag = ""
+			list[i].UserBlocked = false
 		}
 		list[i].Images = []domain.Media{}
 		list[i].Location = nil
@@ -247,6 +261,16 @@ func (s *Server) orderResponse(ctx context.Context, v domain.Order, admin bool) 
 	if !admin {
 		v.InternalNote = ""
 		v.FollowUp = ""
+		v.SubmitIP = ""
+		v.UserTag = ""
+		v.UserBlocked = false
+	} else {
+		v.UserTag = domain.VisitorTag(v.UserID)
+		blocked, _, err := s.Repo.IsUserBlocked(ctx, v.UserID)
+		if err != nil {
+			return v, err
+		}
+		v.UserBlocked = blocked
 	}
 	var err error
 	v.Images, err = s.hydrateMedia(ctx, v.MediaIDs)
@@ -315,7 +339,7 @@ func (s *Server) orderAction(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	if a.Action == "supplement" {
-		return s.supplementOrder(w, r, v, a)
+		return s.supplementOrder(w, r, u, v, a)
 	}
 	if a.Version != v.Version {
 		return store.ErrConflict
@@ -350,6 +374,12 @@ func (s *Server) orderAction(w http.ResponseWriter, r *http.Request) error {
 		if v.ChangeRequest != "" {
 			return apiError{409, "已有待处理的沟通申请，请等待回复"}
 		}
+		if e = s.checkUserNotBlocked(r, u, "order_request", a.Message); e != nil {
+			return e
+		}
+		if e = s.moderateUserText(r, u, "order_request", 3, a.Message, "沟通内容包含不文明或敏感词，请调整后重试"); e != nil {
+			return e
+		}
 		if !s.limits.allow("order-request:"+u.ID, 6, time.Minute) {
 			return apiError{429, "沟通申请提交较频繁，请稍后重试"}
 		}
@@ -364,7 +394,7 @@ func (s *Server) orderAction(w http.ResponseWriter, r *http.Request) error {
 	return s.updateOrder(w, r, v, a.Version, false)
 }
 
-func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, v domain.Order, a orderAction) error {
+func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, u domain.User, v domain.Order, a orderAction) error {
 	phone := strings.TrimSpace(a.Phone)
 	if phone != "" && !validPhone(phone) {
 		return bad("请填写有效的联系电话")
@@ -399,6 +429,19 @@ func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, v domai
 	}
 	if a.Version != v.Version {
 		return store.ErrConflict
+	}
+	var locName, locAddress string
+	if location != nil {
+		locName, locAddress = location.Name, location.Address
+	}
+	supplementText := joinModerationFields(village, locName, locAddress)
+	if err := s.checkUserNotBlocked(r, u, "order_supplement", joinModerationFields(phone, supplementText)); err != nil {
+		return err
+	}
+	if a.Village != nil || len(a.Location) > 0 {
+		if err := s.moderateUserText(r, u, "order_supplement", 3, supplementText, "补充内容包含不文明或敏感词，请调整后重试"); err != nil {
+			return err
+		}
 	}
 	if (a.Village != nil || len(a.Location) > 0) && ((village == "" && location == nil) || utf8.RuneCountInString(village) > 100) {
 		return bad("请填写所在村镇或选择地图位置")

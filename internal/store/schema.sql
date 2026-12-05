@@ -46,3 +46,24 @@ CREATE TABLE IF NOT EXISTS rj_case_comments (
 );
 CREATE INDEX IF NOT EXISTS rj_case_comment_page ON rj_case_comments(case_id,created_at DESC,id DESC) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS rj_case_comment_admin_page ON rj_case_comments(created_at DESC,id DESC) WHERE deleted_at IS NULL;
+CREATE TABLE IF NOT EXISTS rj_blocked_users (
+ user_id text PRIMARY KEY REFERENCES rj_users(id),
+ user_tag text NOT NULL DEFAULT '',
+ reason text NOT NULL DEFAULT '',
+ blocked_at timestamptz NOT NULL DEFAULT now(),
+ blocked_by text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS rj_blocked_users_time ON rj_blocked_users(blocked_at DESC);
+CREATE TABLE IF NOT EXISTS rj_moderation_logs (
+ id text PRIMARY KEY,
+ user_id text NOT NULL REFERENCES rj_users(id),
+ user_tag text NOT NULL DEFAULT '',
+ openid text NOT NULL DEFAULT '',
+ client_ip text NOT NULL DEFAULT '',
+ scene text NOT NULL,
+ reason text NOT NULL,
+ excerpt text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS rj_moderation_logs_time ON rj_moderation_logs(created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS rj_moderation_logs_user ON rj_moderation_logs(user_id,created_at DESC);

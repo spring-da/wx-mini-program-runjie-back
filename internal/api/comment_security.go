@@ -57,38 +57,45 @@ func (s *Server) commentAccessToken(ctx context.Context) (string, error) {
 	return s.wechatToken, nil
 }
 
-func (s *Server) checkComment(ctx context.Context, u domain.User, text string) error {
+func (s *Server) checkWechatText(ctx context.Context, u domain.User, scene int, text string) (int, bool, error) {
 	if s.Config.Env != "production" {
-		return nil
+		return 0, false, nil
 	}
-	token, err := s.commentAccessToken(ctx)
-	if err != nil {
-		return err
-	}
-	var result struct {
-		ErrCode int `json:"errcode"`
-		Result  struct {
-			Suggest string `json:"suggest"`
-		} `json:"result"`
-	}
-	err = s.wechatPost(ctx, "/wxa/msg_sec_check?access_token="+url.QueryEscape(token), map[string]any{
-		"openid": u.OpenID, "version": 2, "scene": 2, "content": text,
-	}, &result)
-	if err != nil {
-		return err
-	}
-	if result.ErrCode == 40001 || result.ErrCode == 42001 {
-		s.wechatTokenMu.Lock()
-		if s.wechatToken == token {
-			s.wechatToken = ""
+	for attempt := range 2 {
+		token, err := s.commentAccessToken(ctx)
+		if err != nil {
+			return 0, false, err
 		}
-		s.wechatTokenMu.Unlock()
+		var result struct {
+			ErrCode int `json:"errcode"`
+			Result  struct {
+				Suggest string `json:"suggest"`
+				Label   int    `json:"label"`
+			} `json:"result"`
+		}
+		err = s.wechatPost(ctx, "/wxa/msg_sec_check?access_token="+url.QueryEscape(token), map[string]any{
+			"openid": u.OpenID, "version": 2, "scene": scene, "content": text,
+		}, &result)
+		if err != nil {
+			return 0, false, err
+		}
+		if result.ErrCode == 40001 || result.ErrCode == 42001 {
+			s.wechatTokenMu.Lock()
+			if s.wechatToken == token {
+				s.wechatToken = ""
+			}
+			s.wechatTokenMu.Unlock()
+			if attempt == 0 {
+				continue
+			}
+		}
+		if result.ErrCode != 0 {
+			return 0, false, apiError{503, "内容检查暂不可用，请稍后重试"}
+		}
+		if result.Result.Suggest != "pass" {
+			return result.Result.Label, true, nil
+		}
+		return 0, false, nil
 	}
-	if result.ErrCode != 0 {
-		return apiError{503, "评论检查暂不可用，请稍后重试"}
-	}
-	if result.Result.Suggest != "pass" {
-		return bad("这段评论暂不能公开，请调整内容后重试")
-	}
-	return nil
+	return 0, false, apiError{503, "内容检查暂不可用，请稍后重试"}
 }

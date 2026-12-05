@@ -248,7 +248,7 @@ func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	title := "【测试通知】闰姐沙发换衣铺新咨询提醒已连通"
+	title := "【测试通知】闰姐的沙发衣橱新咨询提醒已连通"
 	body := fmt.Sprintf("当顾客提交新咨询或补充照片位置时，系统会第一时间推送到这里。\n时间：%s", time.Now().In(chinaZone).Format("2006-01-02 15:04"))
 	if err := s.sendWebhook(ctx, "inquiry.test", title, body, domain.Order{}); err != nil {
 		return apiError{502, "测试通知发送失败，请检查 Webhook 地址或网络"}
