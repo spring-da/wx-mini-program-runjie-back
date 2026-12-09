@@ -253,3 +253,80 @@ func TestAdminCommentsListReplyAndModerate(t *testing.T) {
 		t.Fatalf("deleted comment still listed: %+v", afterDelete)
 	}
 }
+
+func TestSupplementOrderNeeds(t *testing.T) {
+	f := setup(t)
+	created := readResponse[domain.Order](t, f.request("POST", "/api/orders", f.customer, map[string]any{
+		"name": "赵女士", "phone": "13800138009", "village": "东关", "sofaType": "三人",
+		"needs": "米色布料", "requestKey": "order-needs-supplement-1", "privacyAccepted": true,
+	}), 200)
+
+	updated := readResponse[domain.Order](t, f.request("POST", "/api/orders/"+created.ID+"/action", f.customer, map[string]any{
+		"action": "supplement", "version": created.Version, "needs": "  米色布料，扶手想加防滑底，做三个坐垫  ",
+	}), 200)
+	if updated.Needs != "米色布料，扶手想加防滑底，做三个坐垫" || updated.Version != created.Version+1 {
+		t.Fatalf("unexpected supplemented needs: %+v", updated)
+	}
+
+	// Retry of identical payload with stale version must remain idempotent.
+	retried := readResponse[domain.Order](t, f.request("POST", "/api/orders/"+created.ID+"/action", f.customer, map[string]any{
+		"action": "supplement", "version": created.Version, "needs": "米色布料，扶手想加防滑底，做三个坐垫",
+	}), 200)
+	if retried.Version != updated.Version || retried.Needs != updated.Needs {
+		t.Fatalf("idempotent retry altered order: %+v", retried)
+	}
+
+	// Reject needs over 1000 runes.
+	readResponse[map[string]string](t, f.request("POST", "/api/orders/"+created.ID+"/action", f.customer, map[string]any{
+		"action": "supplement", "version": updated.Version, "needs": strings.Repeat("布", 1001),
+	}), 400)
+}
+
+func TestHomeCaseCoverSetting(t *testing.T) {
+	f := setup(t)
+	raw := pngBytes(t)
+	photo := readResponse[domain.Media](t, f.upload(f.admin, "case", raw), 201)
+
+	if err := f.repo.PutContent(t.Context(), domain.Content{
+		ID: "case-draft", Kind: "case", Title: "草稿案例", Published: false, MediaIDs: []string{photo.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.repo.PutContent(t.Context(), domain.Content{
+		ID: "case-live", Kind: "case", Title: "米白裙边案例", Published: true, MediaIDs: []string{photo.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	s := domain.DefaultSettings()
+	s.HomeCaseID = "case-missing"
+	readResponse[map[string]string](t, f.request("PUT", "/api/admin/settings", f.admin, s), 400)
+
+	s.HomeCaseID = "case-draft"
+	readResponse[map[string]string](t, f.request("PUT", "/api/admin/settings", f.admin, s), 400)
+
+	s.HomeCaseID = "case-live"
+	s.HomeCaseCover = &domain.Media{ID: "forged", URL: "https://evil.invalid/fake.png"}
+	s.HomeCaseTitle = "伪造标题"
+	saved := readResponse[domain.Settings](t, f.request("PUT", "/api/admin/settings", f.admin, s), 200)
+	if saved.HomeCaseID != "case-live" || saved.HomeCaseTitle != "米白裙边案例" ||
+		saved.HomeCaseCover == nil || saved.HomeCaseCover.ID != photo.ID || saved.HomeCaseCover.ThumbnailURL == "" || saved.HomeCaseCover.URL == "" {
+		t.Fatalf("saved settings did not hydrate clean home case cover: %+v", saved)
+	}
+
+	fetched := readResponse[domain.Settings](t, f.request("GET", "/api/settings", "", nil), 200)
+	if fetched.HomeCaseCover == nil || fetched.HomeCaseCover.ID != photo.ID || fetched.HomeCaseTitle != "米白裙边案例" {
+		t.Fatalf("public settings missing hydrated home case cover: %+v", fetched)
+	}
+
+	// Unpublishing the configured case omits homeCaseCover cleanly without error.
+	if err := f.repo.PutContent(t.Context(), domain.Content{
+		ID: "case-live", Kind: "case", Title: "米白裙边案例", Published: false, MediaIDs: []string{photo.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	afterUnpublish := readResponse[domain.Settings](t, f.request("GET", "/api/settings", "", nil), 200)
+	if afterUnpublish.HomeCaseCover != nil || afterUnpublish.HomeCaseTitle != "" {
+		t.Fatalf("unpublished case should not hydrate homeCaseCover: %+v", afterUnpublish)
+	}
+}

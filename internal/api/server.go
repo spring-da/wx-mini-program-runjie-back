@@ -352,6 +352,8 @@ const fixtureShopPhone = "19999999999"
 
 func (s *Server) hydrateSettings(ctx context.Context, v domain.Settings) (domain.Settings, error) {
 	v.WechatQr = nil
+	v.HomeCaseCover = nil
+	v.HomeCaseTitle = ""
 	if v.WechatQrMediaID != "" {
 		images, err := s.hydrateMedia(ctx, []string{v.WechatQrMediaID})
 		if err != nil {
@@ -360,6 +362,23 @@ func (s *Server) hydrateSettings(ctx context.Context, v domain.Settings) (domain
 		if len(images) > 0 {
 			qr := images[0]
 			v.WechatQr = &qr
+		}
+	}
+	if v.HomeCaseID != "" {
+		c, err := s.Repo.Content(ctx, v.HomeCaseID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return v, err
+		}
+		if err == nil && c.Kind == "case" && c.Published && !s.hiddenFixture(c.ID) && len(c.MediaIDs) > 0 {
+			images, err := s.hydrateMedia(ctx, c.MediaIDs)
+			if err != nil {
+				return v, err
+			}
+			if len(images) > 0 {
+				cover := images[0]
+				v.HomeCaseCover = &cover
+				v.HomeCaseTitle = c.Title
+			}
 		}
 	}
 	return v, nil
@@ -396,6 +415,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) error {
 	v.ReplyWindow = strings.TrimSpace(v.ReplyWindow)
 	v.WechatID = strings.TrimSpace(v.WechatID)
 	v.WechatQrMediaID = strings.TrimSpace(v.WechatQrMediaID)
+	v.HomeCaseID = strings.TrimSpace(v.HomeCaseID)
 	if len([]rune(v.Name)) < 2 || len([]rune(v.Name)) > 30 || len([]rune(v.Tagline)) > 80 ||
 		len([]rune(v.HomeSubtitle)) > 80 || len([]rune(v.Introduction)) > 900 || len([]rune(v.BookingNotice)) > 300 ||
 		len([]rune(v.ServiceArea)) > 300 || len([]rune(v.ContactHours)) > 100 ||
@@ -405,6 +425,9 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) error {
 	}
 	if len([]rune(v.WechatQrMediaID)) > 100 {
 		return bad("图片编号不正确")
+	}
+	if len([]rune(v.HomeCaseID)) > 100 {
+		return bad("案例编号不正确")
 	}
 	if v.Phone != "" && !validPhone(v.Phone) {
 		return bad("请填写正确的联系电话")
@@ -420,8 +443,19 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) error {
 			return e
 		}
 	}
+	if v.HomeCaseID != "" {
+		c, err := s.Repo.Content(r.Context(), v.HomeCaseID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && (c.Kind != "case" || !c.Published || s.hiddenFixture(c.ID) || len(c.MediaIDs) == 0)) {
+			return bad("请选择已发布且有封面图的案例")
+		}
+		if err != nil {
+			return err
+		}
+	}
 	stored := v
 	stored.WechatQr = nil
+	stored.HomeCaseCover = nil
+	stored.HomeCaseTitle = ""
 	if e := s.Repo.PutSettings(r.Context(), stored); e != nil {
 		return e
 	}

@@ -318,6 +318,7 @@ type orderAction struct {
 	Quote    domain.Quote    `json:"quote"`
 	Phone    string          `json:"phone"`
 	Village  *string         `json:"village"`
+	Needs    *string         `json:"needs"`
 	Location json.RawMessage `json:"location"`
 	MediaIDs []string        `json:"mediaIds"`
 }
@@ -399,8 +400,8 @@ func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, u domai
 	if phone != "" && !validPhone(phone) {
 		return bad("请填写有效的联系电话")
 	}
-	if a.Version < 1 || (phone == "" && a.Village == nil && len(a.Location) == 0 && len(a.MediaIDs) == 0) {
-		return bad("请修改联系资料、位置或添加照片")
+	if a.Version < 1 || (phone == "" && a.Village == nil && a.Needs == nil && len(a.Location) == 0 && len(a.MediaIDs) == 0) {
+		return bad("请修改联系资料、位置、需求说明或添加照片")
 	}
 	if len(a.MediaIDs) > maxConsultationPhotos {
 		return bad("咨询照片最多上传 6 张")
@@ -411,9 +412,15 @@ func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, u domai
 			ids = append(ids, id)
 		}
 	}
-	village, location := v.Village, v.Location
+	village, needs, location := v.Village, v.Needs, v.Location
 	if a.Village != nil {
 		village = strings.TrimSpace(*a.Village)
+	}
+	if a.Needs != nil {
+		needs = strings.TrimSpace(*a.Needs)
+		if utf8.RuneCountInString(needs) > 1000 {
+			return bad("需求说明最多填写 1000 字")
+		}
 	}
 	if len(a.Location) > 0 {
 		var err error
@@ -423,7 +430,7 @@ func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, u domai
 		}
 	}
 	// The same payload can be retried after the update committed but the response was lost.
-	if (phone == "" || phone == v.Phone) && village == v.Village && sameInquiryLocation(location, v.Location) &&
+	if (phone == "" || phone == v.Phone) && village == v.Village && needs == v.Needs && sameInquiryLocation(location, v.Location) &&
 		len(ids) == len(v.MediaIDs) {
 		return s.sendOrder(w, r, v, false)
 	}
@@ -434,11 +441,11 @@ func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, u domai
 	if location != nil {
 		locName, locAddress = location.Name, location.Address
 	}
-	supplementText := joinModerationFields(village, locName, locAddress)
+	supplementText := joinModerationFields(village, locName, locAddress, needs)
 	if err := s.checkUserNotBlocked(r, u, "order_supplement", joinModerationFields(phone, supplementText)); err != nil {
 		return err
 	}
-	if a.Village != nil || len(a.Location) > 0 {
+	if a.Village != nil || a.Needs != nil || len(a.Location) > 0 {
 		if err := s.moderateUserText(r, u, "order_supplement", 3, supplementText, "补充内容包含不文明或敏感词，请调整后重试"); err != nil {
 			return err
 		}
@@ -460,7 +467,7 @@ func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, u domai
 	if phone != "" {
 		v.Phone = phone
 	}
-	v.Village, v.Location = village, location
+	v.Village, v.Needs, v.Location = village, needs, location
 	v.MediaIDs = ids
 	v.FollowUp = "customer_updated"
 	v.UpdatedAt = time.Now()

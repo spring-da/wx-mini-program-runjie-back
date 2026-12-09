@@ -29,6 +29,9 @@ type Settings struct {
 	WechatID           string `json:"wechatId,omitempty"`
 	WechatQrMediaID    string `json:"wechatQrMediaId,omitempty"`
 	WechatQr           *Media `json:"wechatQr,omitempty"`
+	HomeCaseID         string `json:"homeCaseId,omitempty"`
+	HomeCaseTitle      string `json:"homeCaseTitle,omitempty"`
+	HomeCaseCover      *Media `json:"homeCaseCover,omitempty"`
 }
 
 type CarouselSlide struct {
