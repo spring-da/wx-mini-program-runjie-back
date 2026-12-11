@@ -392,6 +392,9 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 	if s.Config.Env == "production" && strings.TrimSpace(v.Phone) == fixtureShopPhone {
 		v.Phone = ""
 	}
+	if name := strings.TrimSpace(v.Name); name == "" || name == "闰姐沙发换衣铺" {
+		v.Name = domain.DefaultSettings().Name
+	}
 	v, e = s.hydrateSettings(r.Context(), v)
 	if e != nil {
 		return e
