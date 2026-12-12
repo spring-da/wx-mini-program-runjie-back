@@ -115,6 +115,19 @@ func TestPostgresRoundTrip(t *testing.T) {
 	if list, e := repo.ContentPage(ctx, "case", true, false, Page{Limit: 1}); e != nil || len(list) != 0 {
 		t.Fatalf("deleted case remains in the management list: %+v %v", list, e)
 	}
+	for id, order := range map[string]int{"pin": -10, "plain": 0, "liked": 5} {
+		if e = repo.PutContent(ctx, domain.Content{ID: id, Kind: "case", Sort: order, Published: true, UpdatedAt: time.Now()}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e = repo.SetCaseReaction(ctx, "liked", u.ID, "like", true); e != nil {
+		t.Fatal(e)
+	}
+	if list, e := repo.ContentPage(ctx, "case", false, true, Page{Limit: 2}); e != nil || len(list) != 2 ||
+		list[0].ID != "pin" || list[0].LikeCount == nil || *list[0].LikeCount != 0 ||
+		list[1].ID != "liked" || list[1].LikeCount == nil || *list[1].LikeCount != 1 {
+		t.Fatalf("public case ranking before pagination: %+v %v", list, e)
+	}
 	if count, _, e := repo.UploadUsage(ctx, u.ID, "case", time.Now().Add(-time.Hour)); e != nil || count != 1 {
 		t.Fatalf("upload usage: %d, %v", count, e)
 	}

@@ -184,19 +184,28 @@ func (p *Postgres) PutCarousel(ctx context.Context, slides []domain.CarouselSlid
 	return e
 }
 func (p *Postgres) Contents(ctx context.Context, kind string, all bool) ([]domain.Content, error) {
-	rows, e := p.db.QueryContext(ctx, `SELECT data FROM rj_content WHERE kind=$1 AND ($2 OR published) AND data->>'deletedAt' IS NULL ORDER BY sort_order,updated_at DESC`, kind, all)
-	return readList[domain.Content](rows, e)
+	return p.ContentPage(ctx, kind, all, false, Page{})
 }
 func (p *Postgres) ContentPage(ctx context.Context, kind string, all, hideFixtures bool, page Page) ([]domain.Content, error) {
 	f := page.Content
-	rows, err := p.db.QueryContext(ctx, `SELECT data FROM rj_content
+	source := "SELECT data FROM rj_content"
+	order := "sort_order, updated_at DESC, id"
+	if kind == "case" && !all {
+		source = `SELECT data || jsonb_build_object('likeCount', COALESCE(likes.total, 0))
+			FROM rj_content LEFT JOIN (
+				SELECT case_id, count(*) AS total FROM rj_case_reactions WHERE liked GROUP BY case_id
+			) likes ON likes.case_id = rj_content.id`
+		// Negative sort values retain their pin order. Only ordinary cases compete on likes.
+		order = `(sort_order < 0) DESC, CASE WHEN sort_order >= 0 THEN COALESCE(likes.total, 0) END DESC, ` + order
+	}
+	rows, err := p.db.QueryContext(ctx, source+`
 		WHERE kind=$1 AND ($2 OR published) AND data->>'deletedAt' IS NULL AND (NOT $3 OR left(id, 8) <> 'c_debug_')
 		AND ($6='' OR data->>'category'=$6) AND ($7='' OR data->>'style'=$7)
 		AND ($8='' OR published=($8='published'))
 		AND NOT EXISTS (SELECT 1 FROM unnest($9::text[]) AS words(word)
 			WHERE strpos(lower(concat_ws(' ', data->>'title', data->>'category', data->>'style', data->>'color',
 				data->>'fabricCode', data->>'material', CASE WHEN $2 THEN data->>'location' END)), words.word)=0)
-		ORDER BY sort_order,updated_at DESC,id LIMIT $4 OFFSET $5`, kind, all, hideFixtures, page.Limit, page.Offset,
+		ORDER BY `+order+` LIMIT NULLIF($4, 0) OFFSET $5`, kind, all, hideFixtures, page.Limit, page.Offset,
 		f.Category, f.Style, f.Publication, strings.Fields(strings.ToLower(page.Search)))
 	return readList[domain.Content](rows, err)
 }

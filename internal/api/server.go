@@ -730,6 +730,7 @@ func (s *Server) saveContent(w http.ResponseWriter, r *http.Request) error {
 	}
 	v.Images = nil
 	v.BeforeImages = nil
+	v.LikeCount = nil
 	v.UpdatedAt = time.Now()
 	stored := v
 	if e := s.hydrateContent(r.Context(), &v); e != nil {

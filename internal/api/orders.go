@@ -17,8 +17,10 @@ import (
 )
 
 var phonePattern = regexp.MustCompile(`^[0-9+() -]{6,24}$`)
+var inquiryMobilePattern = regexp.MustCompile(`^(?:(?:\+86|0086)[ -]*)?(1[3-9](?:[ -]*[0-9]){9})$`)
 
 const maxConsultationPhotos = 6
+const inquiryMobileError = "请输入有效的 11 位中国大陆手机号"
 
 func parseInquiryLocation(raw json.RawMessage) (*domain.InquiryLocation, error) {
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -63,6 +65,18 @@ func validPhone(phone string) bool {
 	return digits >= 6
 }
 
+func normalizeInquiryMobile(phone string) string {
+	phone = strings.TrimSpace(phone)
+	if len(phone) > 24 {
+		return ""
+	}
+	match := inquiryMobilePattern.FindStringSubmatch(phone)
+	if match == nil {
+		return ""
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(match[1], " ", ""), "-", "")
+}
+
 func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) error {
 	u, e := s.user(r)
 	if e != nil {
@@ -100,7 +114,10 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) error {
 	if !s.limits.allow("create:"+u.ID, 10, time.Minute) {
 		return apiError{429, "提交较频繁，请稍后重试"}
 	}
-	v.Phone = strings.TrimSpace(v.Phone)
+	v.Phone = normalizeInquiryMobile(v.Phone)
+	if v.Phone == "" {
+		return bad(inquiryMobileError)
+	}
 	v.Village = strings.TrimSpace(v.Village)
 	location, e := parseInquiryLocation(v.Location)
 	if e != nil {
@@ -120,8 +137,8 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) error {
 	if v.Village == "" && location == nil {
 		return bad("请填写所在村镇或选择地图位置")
 	}
-	if strings.TrimSpace(v.Name) == "" || utf8.RuneCountInString(v.Name) > 30 || !validPhone(v.Phone) || utf8.RuneCountInString(v.Village) > 100 || utf8.RuneCountInString(v.Needs) > 1000 || len(v.SofaType) > 80 {
-		return bad("请检查称呼、电话、所在村镇及需求内容")
+	if strings.TrimSpace(v.Name) == "" || utf8.RuneCountInString(v.Name) > 30 || utf8.RuneCountInString(v.Village) > 100 || utf8.RuneCountInString(v.Needs) > 1000 || len(v.SofaType) > 80 {
+		return bad("请检查称呼、所在村镇及需求内容")
 	}
 	if len(v.MediaIDs) > maxConsultationPhotos {
 		return bad("咨询照片最多上传 6 张")
@@ -397,8 +414,11 @@ func (s *Server) orderAction(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) supplementOrder(w http.ResponseWriter, r *http.Request, u domain.User, v domain.Order, a orderAction) error {
 	phone := strings.TrimSpace(a.Phone)
-	if phone != "" && !validPhone(phone) {
-		return bad("请填写有效的联系电话")
+	if phone != "" && phone != v.Phone {
+		phone = normalizeInquiryMobile(phone)
+		if phone == "" {
+			return bad(inquiryMobileError)
+		}
 	}
 	if a.Version < 1 || (phone == "" && a.Village == nil && a.Needs == nil && len(a.Location) == 0 && len(a.MediaIDs) == 0) {
 		return bad("请修改联系资料、位置、需求说明或添加照片")

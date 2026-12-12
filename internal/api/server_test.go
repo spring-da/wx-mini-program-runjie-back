@@ -178,16 +178,22 @@ func TestCustomerSupplementKeepsOriginalInquiryAndPrivateFollowUp(t *testing.T) 
 	foreign := readResponse[domain.Media](t, f.upload(f.other, "consultation", photo.Bytes()), 201)
 	waiting := f.action(o, true, map[string]any{"action": "follow_up", "status": "waiting_customer"})
 	path := "/api/orders/" + o.ID + "/action"
-	form := map[string]any{"action": "supplement", "version": o.Version, "phone": "010-12345678", "mediaIds": []string{mine.ID}}
+	form := map[string]any{"action": "supplement", "version": o.Version, "phone": "0086 139-1234-5678", "mediaIds": []string{mine.ID}}
 	readResponse[map[string]string](t, f.request("POST", path, f.other, form), 404)
 	readResponse[map[string]string](t, f.request("POST", path, f.customer, form), 409)
 	form["version"] = waiting.Version
 	form["mediaIds"] = []string{foreign.ID}
 	readResponse[map[string]string](t, f.request("POST", path, f.customer, form), 403)
 	form["mediaIds"] = []string{mine.ID}
+	invalidPhone := readResponse[map[string]string](t, f.request("POST", path, f.customer, map[string]any{
+		"action": "supplement", "version": waiting.Version, "phone": "1555555",
+	}), 400)
+	if invalidPhone["error"] != inquiryMobileError {
+		t.Fatalf("unexpected phone error: %v", invalidPhone)
+	}
 	saved := readResponse[domain.Order](t, f.request("POST", path, f.customer, form), 200)
 	retry := readResponse[domain.Order](t, f.request("POST", path, f.customer, form), 200)
-	if saved.ID != o.ID || saved.Status != o.Status || saved.Phone != form["phone"] ||
+	if saved.ID != o.ID || saved.Status != o.Status || saved.Phone != "13912345678" ||
 		len(saved.Images) != 1 || saved.Images[0].ID != mine.ID || retry.Version != saved.Version ||
 		len(retry.MediaIDs) != 1 || saved.FollowUp != "" {
 		t.Fatalf("unexpected saved inquiry or retry: %+v", saved)
@@ -319,16 +325,38 @@ func TestIdempotentSubmissionSurvivesUpdates(t *testing.T) {
 	if again = f.create("same-key"); again.ID != o.ID {
 		t.Fatal("retry stopped working after new inquiries were paused")
 	}
+	o.Phone = "010-12345678"
+	o.Version++
+	if err := f.repo.UpdateOrder(context.Background(), o, o.Version-1); err != nil {
+		t.Fatal(err)
+	}
+	again = readResponse[domain.Order](t, f.request("POST", "/api/orders", f.customer, map[string]any{
+		"name": o.Name, "phone": o.Phone, "village": o.Village, "requestKey": "same-key", "privacyAccepted": true,
+	}), 200)
+	if again.ID != o.ID || again.Phone != o.Phone {
+		t.Fatal("retry stopped working for a previously accepted phone number")
+	}
+	updated := f.action(again, false, map[string]any{"action": "supplement", "needs": "补充沙发尺寸"})
+	if updated.Phone != o.Phone || updated.Needs != "补充沙发尺寸" {
+		t.Fatal("editing other details changed the existing phone number")
+	}
 }
 func TestInquiryPhoneAndUnicodeLength(t *testing.T) {
 	f := setup(t)
-	payload := map[string]any{"name": "王阿姨", "phone": "++----", "village": "测试村",
+	payload := map[string]any{"name": "王阿姨", "village": "测试村",
 		"needs": strings.Repeat("🛋", 1000), "requestKey": "length-test", "privacyAccepted": true}
-	if w := f.request("POST", "/api/orders", f.customer, payload); w.Code != 400 {
-		t.Fatalf("phone without digits accepted: %d", w.Code)
+	for _, phone := range []string{"", "1555555", "12345678901", "010-12345678", "+852 9123 4567", "138001380000", "++----"} {
+		payload["phone"] = phone
+		failure := readResponse[map[string]string](t, f.request("POST", "/api/orders", f.customer, payload), 400)
+		if failure["error"] != inquiryMobileError {
+			t.Fatalf("unexpected error for phone %q: %v", phone, failure)
+		}
 	}
-	payload["phone"] = "13800000000"
-	readResponse[domain.Order](t, f.request("POST", "/api/orders", f.customer, payload), 200)
+	payload["phone"] = " +86 138 0000-0000 "
+	order := readResponse[domain.Order](t, f.request("POST", "/api/orders", f.customer, payload), 200)
+	if order.Phone != "13800000000" {
+		t.Fatalf("phone was not normalized: %q", order.Phone)
+	}
 }
 func TestQuoteVersionAndWorkflow(t *testing.T) {
 	f := setup(t)

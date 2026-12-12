@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"runjie-sofa-interface/internal/domain"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -59,6 +60,53 @@ func TestCaseReactionsAndFavorites(t *testing.T) {
 	saved = readResponse[listResult[domain.Content]](t, f.request("GET", "/api/favorites", f.customer, nil), 200)
 	if len(saved.Items) != 0 {
 		t.Fatal("unpublished case remained public in favorites")
+	}
+}
+
+func TestPublicCaseListRanksByUncappedLikesBeforePaging(t *testing.T) {
+	f := setup(t)
+	for id, order := range map[string]int{"pin-new": -20, "pin-old": -10, "zero": 0, "popular": 10, "most": 20} {
+		c := domain.Content{ID: id, Kind: "case", Category: "转角", Published: true, Sort: order}
+		if err := f.repo.PutContent(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, count := range map[string]int{"pin-old": 1, "popular": 1000, "most": 1001} {
+		for i := range count {
+			if err := f.repo.SetCaseReaction(t.Context(), id, strconv.Itoa(i), "like", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.repo.SetCaseReaction(t.Context(), "zero", "0", "favorite", true); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "/api/content?kind=case&view=cover&paged=1&limit=3&category=转角"
+	first := readResponse[listResult[domain.Content]](t, f.request("GET", path, "", nil), 200)
+	second := readResponse[listResult[domain.Content]](t, f.request("GET", path+"&offset=3", "", nil), 200)
+	if !first.HasMore || second.HasMore || len(first.Items) != 3 || len(second.Items) != 2 {
+		t.Fatalf("unexpected pages: %+v %+v", first, second)
+	}
+	wantIDs := []string{"pin-new", "pin-old", "most", "popular", "zero"}
+	wantLikes := []int{0, 1, 1001, 1000, 0}
+	for i, item := range append(first.Items, second.Items...) {
+		if item.ID != wantIDs[i] || item.LikeCount == nil || *item.LikeCount != wantLikes[i] {
+			t.Fatalf("unexpected case at position %d: %+v", i, item)
+		}
+	}
+
+	// An unlike restores the original display order for tied cases.
+	if err := f.repo.SetCaseReaction(t.Context(), "most", "0", "like", false); err != nil {
+		t.Fatal(err)
+	}
+	tied := readResponse[[]domain.Content](t, f.request("GET", "/api/content?kind=case&offset=2", "", nil), 200)
+	if len(tied) != 3 || tied[0].ID != "popular" || tied[1].ID != "most" || tied[1].LikeCount == nil || *tied[1].LikeCount != 1000 {
+		t.Fatalf("unexpected order after unlike: %+v", tied)
+	}
+	admin := readResponse[[]domain.Content](t, f.request("GET", "/api/admin/content?kind=case&offset=2", f.admin, nil), 200)
+	if len(admin) != 3 || admin[0].ID != "zero" || admin[0].LikeCount != nil {
+		t.Fatalf("management order changed: %+v", admin)
 	}
 }
 

@@ -80,6 +80,7 @@ type Content struct {
 	Published      bool      `json:"published"`
 	Sort           int       `json:"sort"`
 	PinnedFromSort *int      `json:"pinnedFromSort,omitempty"`
+	LikeCount      *int      `json:"likeCount,omitempty"` // Computed for public case lists, including zero.
 	MediaIDs       []string  `json:"mediaIds"`
 	BeforeMediaIDs []string  `json:"beforeMediaIds"`
 	Images         []Media   `json:"images"`

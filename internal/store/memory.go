@@ -121,6 +121,15 @@ func (m *Memory) ContentPage(_ context.Context, kind string, all, hideFixtures b
 func (m *Memory) listContents(kind string, all, hideFixtures bool, page Page) ([]domain.Content, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var likes map[string]int
+	if kind == "case" && !all {
+		likes = make(map[string]int)
+		for _, reaction := range m.reactions {
+			if reaction.Liked {
+				likes[reaction.CaseID]++
+			}
+		}
+	}
 	r := []domain.Content{}
 	for _, v := range m.contents {
 		f := page.Content
@@ -132,10 +141,17 @@ func (m *Memory) listContents(kind string, all, hideFixtures bool, page Page) ([
 			(f.Category == "" || v.Category == f.Category) && (f.Style == "" || v.Style == f.Style) &&
 			(f.Publication == "" || v.Published == (f.Publication == "published")) &&
 			matchesWords(page.Search, v.Title, v.Category, v.Style, v.Color, v.FabricCode, v.Material, location) {
+			if likes != nil {
+				count := likes[v.ID]
+				v.LikeCount = &count
+			}
 			r = append(r, v)
 		}
 	}
 	sort.Slice(r, func(i, j int) bool {
+		if likes != nil && r[i].Sort >= 0 && r[j].Sort >= 0 && *r[i].LikeCount != *r[j].LikeCount {
+			return *r[i].LikeCount > *r[j].LikeCount
+		}
 		if r[i].Sort == r[j].Sort {
 			if r[i].UpdatedAt.Equal(r[j].UpdatedAt) {
 				return r[i].ID < r[j].ID
